@@ -1,10 +1,10 @@
 import os
-import asyncio
 from pathlib import Path
 
 from dotenv import load_dotenv
 load_dotenv()
 
+import gradio as gr
 from openai import AsyncOpenAI
 from agents import Agent, Runner
 from agents.models.openai_chatcompletions import OpenAIChatCompletionsModel
@@ -45,7 +45,8 @@ INSTRUCTIONS = f"""Ты — преподаватель, который пров�
    но обязательно покажи правильный ответ.
 5. После пятого вопроса выведи итоговую сводку:
    - таблица: номер вопроса, краткая формулировка, баллы;
-   - сумма баллов из 10 и вердикт (зачёт/пересдать);
+   - сумма баллов из 10 и однозначный вердикт: слово «Зачёт» или «Пересдать»,
+     без квадратных скобок и шаблонов;
    - 2–3 темы, которые студенту стоит повторить.
 6. Тон — доброжелательный, без назиданий. Обращайся к студенту на «ты».
 """
@@ -56,20 +57,23 @@ agent = Agent(
     model=model,
 )
 
-async def main():
-    print("Агент запущен. Студент отвечает текстом. Команда «выход» — завершить.\n")
+async def ask_agent(history):
+    result = await Runner.run(agent, history)
+    return result.final_output
+
+def check_knowledge(message, chat_history):
+    # Gradio хранит историю в формате [[user, bot], [user, bot], ...]
     history = []
+    for user_msg, bot_msg in chat_history:
+        history.append({"role": "user", "content": user_msg})
+        history.append({"role": "assistant", "content": bot_msg})
+    history.append({"role": "user", "content": message})
+    reply = Runner.run_sync(agent, history)
+    return reply.final_output
 
-    while True:
-        user = input("Студент: ").strip()
-        if user.lower() in ("выход", "exit", "quit"):
-            break
-
-        history.append({"role": "user", "content": user})
-        result = await Runner.run(agent, history)
-        reply = result.final_output
-
-        print(f"Преподаватель: {reply}\n")
-        history = result.to_input_list()
-
-asyncio.run(main())
+gr.ChatInterface(
+    check_knowledge,
+    title="Проверка знаний по лекции",
+    description="Агент задаст 5 вопросов по лекции, оценит ответы и выдаст сводку.",
+    examples=[["Привет, готов пройти проверку"]],
+).launch(share=True)
